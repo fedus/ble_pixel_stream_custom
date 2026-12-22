@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Pick a discovered LED_BLE panel, or enter its Bluetooth address (e.g. AA:BB:CC:DD:EE:FF). A typed address wins over the selection. The panel only advertises while awake and while the phone app is not connected.",
+        "data": {
+          "address": "Discovered panel",
+          "manual_address": "Bluetooth address"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This panel is already configured."
+    },
+    "error": {
+      "invalid_address": "Pick a panel or enter a Bluetooth address like AA:BB:CC:DD:EE:FF."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "keep_connection": "Keep the Bluetooth connection alive",
+          "idle_timeout": "Disconnect after this many idle seconds (0 = never)",
+          "power_off_after_play": "Switch the display off after a clip finishes"
+        },
+        "data_description": {
+          "keep_connection": "Faster starts. While connected, the phone app and other integrations cannot reach the panel, and one Bluetooth proxy connection slot stays in use.",
+          "idle_timeout": "With keep-alive on: connect when needed and let go after a quiet period, so the panel is free for the phone app or another integration between clips.",
+          "power_off_after_play": "Also applies when a clip is stopped or fails part-way."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": {"name": "Connected"},
+      "playing": {"name": "Playing"}
+    }
+  }
+}

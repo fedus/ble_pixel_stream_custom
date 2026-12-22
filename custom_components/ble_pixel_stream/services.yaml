@@ -1,0 +1,133 @@
+# Service descriptions for Developer Tools and the automations/scripts UI.
+play:
+  name: Play frames
+  description: >-
+    Stream a directory of PNG frames live to the LED panel over BLE. The
+    panel powers on, switches to DIY drawing mode, draws the frames at the
+    requested pace, then powers off (also when the clip is stopped or
+    fails part-way, if that option is on).
+  fields:
+    frames_dir:
+      name: Frames directory
+      description: >-
+        Directory holding frame_0000.png, frame_0001.png, ... as rendered by
+        dachshund_walk_gif.py --png-dir. Must be under /config/www or listed
+        in allowlist_external_dirs.
+      required: true
+      example: "/config/www/walk_frames"
+      selector:
+        text: null
+    fps:
+      name: Frames per second
+      description: >-
+        Playback speed, 0.5 to 20. Leave empty to use the speed stored in the
+        clip's clip.json (written by the renderer from --delay), else 4.
+      required: false
+      selector:
+        number:
+          min: 0.5
+          max: 20
+          step: 0.5
+          mode: box
+    repeat:
+      name: Repeats
+      description: "How many times to play the clip (1 to 10; default 1)."
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: box
+    if_busy:
+      name: If a clip is already playing
+      description: >-
+        skip: ignore this call (default). replace: stop the running clip and
+        play this one. queue: play this one when the running clip ends.
+      required: false
+      default: skip
+      selector:
+        select:
+          options:
+            - skip
+            - replace
+            - queue
+    address:
+      name: Panel address
+      description: >-
+        BLE address of the panel. Needed only with several panels, or for a
+        panel that is not configured (then a one-shot connection is used).
+      required: false
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text: null
+stop:
+  name: Stop
+  description: >-
+    Stop the clip that is playing. The display is switched off afterwards
+    if "Switch the display off after a clip finishes" is on.
+  fields:
+    address:
+      name: Panel address
+      description: "Optional with a single panel; overrides the configured panel for this call."
+      required: false
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text: null
+power:
+  name: Panel power
+  description: Switch the panel display on or off. Stops a playing clip first.
+  fields:
+    power:
+      name: Power
+      description: "true/false (also accepts on/off, 1/0)."
+      required: true
+      selector:
+        boolean: null
+    address:
+      name: Panel address
+      description: "Optional with a single panel; overrides the configured panel for this call."
+      required: false
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text: null
+default_mode:
+  name: Default mode
+  description: >-
+    Leave DIY drawing mode and return the panel to its default clock
+    display. Stops a playing clip first.
+  fields:
+    address:
+      name: Panel address
+      description: "Optional with a single panel; overrides the configured panel for this call."
+      required: false
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text: null
+connect:
+  name: Connect
+  description: >-
+    Connect to the panel now and keep the connection (until the idle
+    timeout, if one is set). Fails if keep-alive is disabled.
+  fields:
+    address:
+      name: Panel address
+      description: "Optional with a single panel; overrides the configured panel for this call."
+      required: false
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text: null
+disconnect:
+  name: Disconnect
+  description: >-
+    Stop a playing clip, drop the persistent connection and stop keep-alive
+    (frees the panel for the phone app; the next play reconnects).
+  fields:
+    address:
+      name: Panel address
+      description: "Optional with a single panel; overrides the configured panel for this call."
+      required: false
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text: null

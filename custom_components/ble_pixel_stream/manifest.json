@@ -1,0 +1,19 @@
+{
+  "domain": "ble_pixel_stream",
+  "name": "BLE Pixel Stream",
+  "version": "1.3.0",
+  "documentation": "https://github.com/akandr/ble-led-panel",
+  "codeowners": [
+    "@frednice"
+  ],
+  "config_flow": true,
+  "integration_type": "hub",
+  "dependencies": [
+    "bluetooth"
+  ],
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/akandr/ble-led-panel",
+  "loggers": [
+    "custom_components.ble_pixel_stream"
+  ]
+}
