@@ -20,6 +20,7 @@ Usage:
 """
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -176,73 +177,250 @@ DOG_BASE_Y = 5      # sprite row 0 lands here (paws reach row 14)
 RUN_SPEED = 4
 RUN_START = -20     # head peeks in during the fade-in
 DOG_OFFSET = 30     # trailing dog distance
+SHIMMER_SPEED = 3   # px per frame along the diagonal
+SHIMMER_GAP = 18    # px of quiet between two sweeps
+
+# christmas palette (kept moderate: white is very bright on the panel)
+SNOW_GROUND = (120, 130, 150)
+SNOW_GROUND_L = (170, 180, 200)
+FLAKE_FAR = (70, 76, 92)
+FLAKE_NEAR = (190, 200, 222)
+SNOWMAN = (175, 185, 205)
+SNOWMAN_S = (110, 118, 138)
+CARROT = (230, 110, 20)
+HAT = (170, 24, 30)
+SCARF = (30, 120, 50)
+STICK = (90, 56, 26)
+PINE = (16, 92, 34)
+PINE_L = (36, 132, 52)
+TRUNK = (96, 58, 26)
+STAR = (255, 214, 60)
+STAR_D = (170, 130, 30)
+LIGHTS = [(220, 40, 40), (60, 110, 255), (255, 190, 40), (200, 60, 200)]
+GOLD_D = (140, 100, 26)
+
+# local sprites: one char per pixel, "." = transparent
+TREE = [            # 7 x 14, screen rows 1..14 (ground at 15)
+    "...*...",
+    "...g...",
+    "..gGg..",
+    "..gGG..",
+    ".ggGGg.",
+    "..gGG..",
+    ".ggGGg.",
+    "gggGGGs",
+    ".ggGGg.",
+    "gggGGGg",
+    "sggGGGs",
+    "...t...",
+    "...t...",
+    "...t...",
+]
+TREE_LIGHTS = [(3, 3), (4, 5), (1, 6), (5, 7), (2, 8), (4, 9), (1, 10), (5, 10)]
+SNOWMAN_SPRITE = [  # 9 x 12, screen rows 3..14
+    "...hhh...",
+    "..hhhhh..",
+    "..wwwWw..",
+    "..wewew>.",
+    "..wwwWw..",
+    "..cccc...",
+    "a.wwwWww.",
+    ".awwbWwwa",
+    "..wwwWww.",
+    ".wwwbWwWw",
+    ".wwwwWwWw",
+    "..wwwWw..",
+]
+SNOWMAN_COLORS = {"h": HAT, "w": SNOWMAN, "W": SNOWMAN_S, "e": BLACK, "b": (40, 40, 50),
+                  ">": CARROT, "c": SCARF, "a": STICK}
+
+# christmas layout, in world x (the camera pans from 0 to CAM_END)
+CAM_END = 48
+TREE_WX = CAM_END          # tree ends up at screen x 0..6
+SNOWMAN_WX = 24
+TEXT_LEFT = 8              # text area right of the tree: screen x 8..63
+DRIFTS = [(-6, 3), (10, 2), (19, 4), (36, 3), (58, 2), (70, 3), (90, 2), (104, 3)]
 
 
-def render_frame(dogs, label, tw, ox, phase, t, both):
-    """Return grid H x W of exact RGB colors."""
-    grid = [[BLACK] * W for _ in range(H)]
+def _hash(*v):
+    """Small deterministic integer hash (no random module: same clip every run)."""
+    h = 2166136261
+    for x in v:
+        h = ((h ^ (x & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+    return h
 
-    if phase == "run":
-        lead_dx = RUN_START + RUN_SPEED * t
-        reveal = min(lead_dx, W)  # columns left of the lead dog's tail
-    else:
-        lead_dx = None
-        reveal = W
 
-    # label text (bold, 3px strokes), revealed during run, shimmering in hold
-    if phase in ("run", "hold"):
-        if phase == "hold":
-            period = tw + 20
-            pos = (t * 3) % period - 6
+class Scene:
+    """Everything that stays fixed for one clip."""
+
+    def __init__(self, dogs, label, christmas):
+        self.dogs = dogs
+        self.both = len(dogs) > 1
+        self.label = label
+        self.christmas = christmas
+        self.tw = text_width(label)
+        if christmas:
+            room = W - TEXT_LEFT
+            if self.tw > room:
+                raise ValueError("label %r is %d px wide, only %d px fit next to "
+                                 "the tree" % (label, self.tw, room))
+            self.text_wx = CAM_END + TEXT_LEFT + (room - self.tw) // 2
         else:
-            pos = None
-        for (px, py) in text_pixels(label):
-            px += ox
-            py += TEXT_OY
-            if px >= reveal or px < 0 or px >= W:
+            self.text_wx = (W - self.tw) // 2
+        raw = text_pixels(label)
+        self.text = {(x + self.text_wx, y + TEXT_OY) for (x, y) in raw}
+        # bevel: bottom/right stroke edges darker, top edges lighter
+        self.text_shade = {}
+        for (x, y) in self.text:
+            if (x, y + 1) not in self.text:
+                self.text_shade[(x, y)] = -1
+            elif (x, y - 1) not in self.text:
+                self.text_shade[(x, y)] = 1
+        self.sweep_period = (self.tw + H) + SHIMMER_GAP
+        self.flakes = []
+        n_far, n_near = (14, 4) if christmas else (0, 0)
+        for i in range(n_far + n_near):
+            near = i >= n_far
+            self.flakes.append({
+                "x": _hash(i, 1) % W, "y": _hash(i, 2) % 20,
+                "period": 2 if near else 3 + _hash(i, 3) % 2,  # frames per 1 px fall
+                "sway": _hash(i, 4) % 4, "near": near,
+            })
+
+    # ---- motion
+    def lead_wx(self, t):
+        return RUN_START + RUN_SPEED * t
+
+    def camera(self, t):
+        if not self.christmas:
+            return 0
+        # pan while the lead dog crosses the snowman; stop just before the
+        # dog reaches the text, so the reveal happens on a still scene
+        return int(max(0, min(CAM_END, (self.lead_wx(t) + 8) * 0.75)))
+
+    def run_frames(self):
+        """First t at which every dog is off-screen, + 1."""
+        t = 0
+        while True:
+            last = self.lead_wx(t) - (DOG_OFFSET if self.both else 0)
+            if last - self.camera(t) >= W:
+                return t + 1
+            t += 1
+
+    # ---- drawing
+    def render(self, t):
+        g = [[BLACK] * W for _ in range(H)]
+        cam = self.camera(t)
+        if self.christmas:
+            self._flakes(g, t, cam, near=False)
+            self._sprite(g, SNOWMAN_SPRITE, SNOWMAN_COLORS, SNOWMAN_WX - cam, 3)
+            self._tree(g, t, TREE_WX - cam)
+            self._drifts(g, cam)
+        self._text(g, t, cam)
+        self._dogs(g, t, cam)
+        if self.christmas:
+            self._ground(g, cam)
+            self._flakes(g, t, cam, near=True)
+        return g
+
+    def _put(self, g, x, y, c):
+        if 0 <= x < W and 0 <= y < H:
+            g[y][x] = c
+
+    def _sprite(self, g, rows, colors, sx, sy):
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                if ch != ".":
+                    self._put(g, sx + x, sy + y, colors[ch])
+
+    def _tree(self, g, t, sx):
+        star = STAR if (t // 3) % 2 == 0 else STAR_D
+        self._sprite(g, TREE, {"*": star, "g": PINE, "G": PINE_L, "t": TRUNK,
+                               "s": SNOW_GROUND_L}, sx, 1)
+        for i, (lx, ly) in enumerate(TREE_LIGHTS):
+            c = LIGHTS[(i + t // 2) % len(LIGHTS)]
+            if (_hash(i, t // 2) % 5) == 0:  # an occasional light is off
+                c = PINE
+            self._put(g, sx + lx, 1 + ly, c)
+
+    def _drifts(self, g, cam):
+        for wx, w in DRIFTS:
+            for x in range(wx, wx + w):
+                self._put(g, x - cam, 14, SNOW_GROUND)
+
+    def _ground(self, g, cam):
+        for x in range(W):
+            wx = x + cam
+            g[15][x] = SNOW_GROUND_L if _hash(wx, 7) % 9 == 0 else SNOW_GROUND
+
+    def _flakes(self, g, t, cam, near):
+        for f in self.flakes:
+            if f["near"] != near:
                 continue
-            if pos is None:
-                grid[py][px] = GOLD
+            y = (f["y"] + t // f["period"]) % 20 - 2
+            sway = (0, 1, 1, 0, -1, -1)[(t // 2 + f["sway"]) % 6]
+            depth = 2 if near else 3          # parallax: far flakes move less
+            x = (f["x"] + sway - cam * 2 // depth) % W
+            if 0 <= y < 15:
+                self._put(g, x, y, FLAKE_NEAR if near else FLAKE_FAR)
+
+    def _text(self, g, t, cam):
+        reveal = self.lead_wx(t)  # world x left of the lead dog's tail
+        # the sweep runs the whole clip (run, hold and fade-out alike)
+        pos = (t * SHIMMER_SPEED) % self.sweep_period - 4
+        for (wx, y) in self.text:
+            if wx >= reveal:
+                continue
+            x = wx - cam
+            if not 0 <= x < W:
+                continue
+            d = (wx - self.text_wx) + (H - y) // 2 - pos
+            if -1 <= d <= 1:
+                c = GOLD_W
+            elif -3 <= d <= 3:
+                c = GOLD_L
             else:
-                d = px + py
-                if pos - 1 <= d <= pos + 2:
-                    grid[py][px] = GOLD_W
-                elif pos - 5 <= d < pos - 1:
-                    grid[py][px] = GOLD_L
-                else:
-                    grid[py][px] = GOLD
+                shade = self.text_shade.get((wx, y), 0)
+                c = GOLD_D if shade < 0 else GOLD_L if shade > 0 and (d < -3 and d > -7) else GOLD
+            # sparkle: a few glints that pop for one frame
+            if _hash(wx, y, t) % 997 < 3:
+                c = GOLD_W
+            g[y][x] = c
 
-    # dogs (drawn over the text)
-    if phase == "run":
-        poses = [("lead", lead_dx, dogs[0])]
-        if len(dogs) > 1:
-            poses.append(("trail", lead_dx - DOG_OFFSET, dogs[1]))
-        # draw trailing first so the lead dog is in front on overlap
-        for role, dx, dog in reversed(poses):
-            frame = t % 2
-            sp = dog_pixels(dog, frame)
-            base_y = DOG_BASE_Y + (1 if frame == 0 else 0)
-            for (sx, sy), c in sp.items():
-                px, py = dx + sx, base_y + sy
-                if 0 <= px < W and 0 <= py < H:
-                    grid[py][px] = c
-
-    return grid
-
-
-def motion_frames(both):
-    """Frames of the run phase: t = 0 .. first t at which every dog is fully
-    off-screen (that last frame shows the finished label and no dog)."""
-    t = 0
-    while True:
-        lead = RUN_START + RUN_SPEED * t
-        last = lead - (DOG_OFFSET if both else 0)
-        if last >= W:
-            return t + 1
-        t += 1
+    def _dogs(self, g, t, cam):
+        lead = self.lead_wx(t)
+        poses = [(lead, self.dogs[0])]
+        if self.both:
+            poses.append((lead - DOG_OFFSET, self.dogs[1]))
+        pose = t % 2
+        base_y = DOG_BASE_Y + (1 if pose == 0 else 0)
+        # trailing dog first, so the lead dog is in front on overlap
+        for wx, dog in reversed(poses):
+            sx = wx - cam
+            if sx > W or sx < -30:
+                continue
+            sp = dog_pixels(dog, pose)
+            # 1 px black outline: keeps the dog apart from the gold text,
+            # the tree and the snowman on a blurry real panel
+            for (px, py) in sp:
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        if (px + dx, py + dy) not in sp:
+                            self._put(g, sx + px + dx, base_y + py + dy, BLACK)
+            for (px, py), c in sp.items():
+                self._put(g, sx + px, base_y + py, c)
+            if self.christmas and pose == 1:
+                # snow kicked up behind the hind paws
+                self._put(g, sx - 1, 14, SNOW_GROUND_L)
+                self._put(g, sx - 2, 13, FLAKE_FAR)
 
 
 CLIP_META = "clip.json"
+
+
+def is_christmas_time(today=None):
+    today = today or datetime.date.today()
+    return (today.month == 12) or (today.month == 1 and today.day <= 6)
 
 
 def _is_clip_file(fn):
@@ -349,6 +527,9 @@ def main():
     ap.add_argument("--png-dir", default=None,
                     help="write frames as PNG files (+ clip.json with the "
                          "fps) to this directory, for ble_pixel_stream.play")
+    ap.add_argument("--scene", choices=["auto", "plain", "christmas"], default="auto",
+                    help="christmas: snow, a snowman and a tree; auto: christmas "
+                         "from 1 December to 6 January, else plain")
     ap.add_argument("--png-mode", choices=["rgb", "indexed"], default="rgb",
                     help="PNG frame format; 'indexed' is smaller (fewer BLE "
                          "writes) but untested on panel firmware")
@@ -369,38 +550,39 @@ def main():
     if not 0 <= args.minutes <= 5999:
         ap.error("--minutes must be 0..5999 (got %d)" % args.minutes)
     label = text_label(args.minutes)
-    tw = text_width(label)
-    if tw > W:
-        ap.error("label %r is %d px wide, panel is %d" % (label, tw, W))
-    ox = (W - tw) // 2
+    christmas = args.scene == "christmas" or (args.scene == "auto" and is_christmas_time())
+    try:
+        scene = Scene(dogs, label, christmas)
+    except ValueError as err:
+        ap.error(str(err))
+    if scene.tw > W:
+        ap.error("label %r is %d px wide, panel is %d" % (label, scene.tw, W))
 
     if args.png_dir:
         drop_old_frames(args.png_dir)
 
-    # phase lengths. The run phase is ONE continuous motion: the first
-    # len(FADE_IN) of its frames are simply drawn dimmed (so the dog does not
-    # restart after the fade-in), and it ends with every dog off-screen.
+    # ONE clock for the whole clip: dogs, shimmer, snow and lights keep
+    # moving through the fade-in, the hold and the fade-out. The first
+    # len(FADE_IN) frames are drawn dimmed, the last len(FADE_OUT) too.
     fades_in = FADE_IN if args.fade == "on" else []
     fades_out = FADE_OUT if args.fade == "on" else []
-    n_run = motion_frames(both)
+    n_run = scene.run_frames()
     n_hold = max(1, args.frames - n_run - len(fades_out))
     if not args.allow_truncate and n_run + n_hold + len(fades_out) > args.frames:
         print("note: %d frames are too few for this clip; using %d so it can finish"
               % (args.frames, n_run + n_hold + len(fades_out)))
+    total = n_run + n_hold + len(fades_out)
+    if args.allow_truncate:
+        total = min(total, args.frames)
 
     frames_rgb = []
-    for t in range(n_run):
-        g = render_frame(dogs, label, tw, ox, "run", t, both)
+    for t in range(total):
+        g = scene.render(t)
         if t < len(fades_in):
             g = apply_fade(g, fades_in[t])
+        elif t >= n_run + n_hold:
+            g = apply_fade(g, fades_out[t - n_run - n_hold])
         frames_rgb.append(g)
-    for t in range(n_hold):
-        frames_rgb.append(render_frame(dogs, label, tw, ox, "hold", t, both))
-    base = frames_rgb[-1]
-    for f in fades_out:
-        frames_rgb.append(apply_fade(base, f))
-    if args.allow_truncate:
-        frames_rgb = frames_rgb[: args.frames]
 
     # build palette from exact colors
     palette = []
@@ -411,11 +593,23 @@ def main():
                 if c not in index:
                     index[c] = len(palette)
                     palette.append(c)
-    if len(palette) > 256:
-        raise SystemExit("palette overflow: %d colors" % len(palette))
-
     if args.out:
-        frames_idx = [[[index[c] for c in row] for row in g] for g in frames_rgb]
+        gif_frames = frames_rgb
+        step = 1
+        while len(palette) > 256:
+            # the fades multiply the colours; a GIF holds 256, so round the
+            # channels a little (PNG frames keep the exact colours)
+            step *= 2
+            gif_frames = [[[tuple(min(255, v // step * step) for v in c) for c in row]
+                           for row in g] for g in frames_rgb]
+            palette, index = [], {}
+            for g in gif_frames:
+                for row in g:
+                    for c in row:
+                        if c not in index:
+                            index[c] = len(palette)
+                            palette.append(c)
+        frames_idx = [[[index[c] for c in row] for row in g] for g in gif_frames]
         write_gif(args.out, frames_idx, W, H, palette, args.delay, loop=0)
         print("wrote %s" % args.out)
 
@@ -426,6 +620,7 @@ def main():
             "dogs": dogs,
             "minutes": args.minutes,
             "png_mode": args.png_mode,
+            "scene": "christmas" if christmas else "plain",
         }
         publish_frames(frames_rgb, args.png_dir, meta, args.png_mode == "indexed")
         print("wrote %d PNG frames to %s (%.2f fps)"

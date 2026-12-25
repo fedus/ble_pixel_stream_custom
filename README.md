@@ -46,6 +46,13 @@ python3 dachshund_walk_gif.py --dogs jelly,peanut --minutes 90 \
     --png-dir /config/www/walk_frames --frames 500 --delay 120
 ```
 
+`--scene christmas` adds falling snow, a snowman the dogs run past and a
+tree that stays beside the time; `--scene auto` (the default) uses it from
+1 December to 6 January, `--scene plain` never. The dogs have a 1 px black
+outline, and the shimmer keeps running through the run-in and the fade-out.
+`scripts/preview_led.py FRAMES_DIR out.gif` (needs Pillow) shows a clip as
+the panel would.
+
 `--delay` (ms per frame) is stored as `fps` in `clip.json` next to the
 frames, and `play` uses it unless the call gives `fps`. `--out` (GIF) is now
 optional. `--png-mode indexed` writes palette PNGs: 486 of 500 frames fit in
