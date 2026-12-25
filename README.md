@@ -17,6 +17,18 @@ Home Assistant controls. Clip length is not limited.
 | `scripts/gifenc_panel.py` | panel-friendly GIF encoder used for the GIF output |
 | `tests/` | tests against a fake panel (`pytest-homeassistant-custom-component`) |
 
+## Installing
+
+**Marketplace** (Home Assistant 2026.11 and newer): open **Settings →
+Marketplace**, add this repository as a custom repository (category
+Integration), install **BLE Pixel Stream** and restart Home Assistant. The
+repository must be public: Marketplace reads GitHub without access to
+private repositories. Only `custom_components/ble_pixel_stream` is
+installed; copy `scripts/` to the machine that renders the frames.
+
+**Manual**: copy `custom_components/ble_pixel_stream` into
+`/config/custom_components/` and restart Home Assistant.
+
 ## Typical automation
 
 ```yaml
