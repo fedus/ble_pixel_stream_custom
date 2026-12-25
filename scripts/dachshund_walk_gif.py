@@ -545,7 +545,6 @@ def main():
     for d in dogs:
         if d not in BODY:
             ap.error("unknown dog: %s" % d)
-    both = len(dogs) > 1
 
     if not 0 <= args.minutes <= 5999:
         ap.error("--minutes must be 0..5999 (got %d)" % args.minutes)
