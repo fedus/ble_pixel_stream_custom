@@ -50,6 +50,11 @@ python3 dachshund_walk_gif.py --dogs jelly,peanut --minutes 90 \
 tree that stays beside the time; `--scene auto` (the default) uses it from
 1 December to 6 January, `--scene plain` never. The dogs have a 1 px black
 outline, and the shimmer keeps running through the run-in and the fade-out.
+The christmas scene ends with the camera tilting up into the night sky
+and Santa's sleigh with two reindeer (Rudolph in front) flying past;
+`--santa off` skips that. The finale needs about 34 frames, so use about
+`--frames 106` at `--delay 250` to keep ~6 s for reading the time. With
+fewer frames the clip is lengthened so the time is shown for at least 3 s.
 `scripts/preview_led.py FRAMES_DIR out.gif` (needs Pillow) shows a clip as
 the panel would.
 

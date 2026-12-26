@@ -242,6 +242,74 @@ TEXT_LEFT = 8              # text area right of the tree: screen x 8..63
 DRIFTS = [(-6, 3), (10, 2), (19, 4), (36, 3), (58, 2), (70, 3), (90, 2), (104, 3)]
 
 
+# ---- finale: the camera tilts up into the night sky, Santa flies by
+SKY = 16                   # rows of sky above the scene (the tilt range)
+TILT = [1, 2, 4, 6, 9, 11, 13, 14, 15, 16]   # eased camera rise per frame
+SANTA_SPEED = 4            # px per frame
+SANTA_LEAD = 3             # Santa enters this many frames before the tilt ends
+SANTA_WIDTH = 13 + 1 + 11 + 9   # sleigh, gap, deer, gap, deer
+MOON = (230, 222, 160)
+MOON_D = (120, 116, 84)
+SKY_STAR = (150, 150, 120)
+SANTA_RED = (210, 30, 34)
+SLEIGH = (170, 20, 28)
+SLEIGH_TRIM = (230, 170, 40)
+SKIN = (240, 180, 140)
+BEARD = (225, 230, 240)
+SACK = (130, 84, 40)
+DEER = (130, 80, 40)
+DEER_D = (90, 54, 26)
+ANTLER = (190, 150, 96)
+REIN = (200, 150, 40)
+NOSE_ON = (255, 40, 30)
+NOSE_OFF = (120, 20, 16)
+DUST = [(255, 236, 150), (220, 180, 70), (150, 110, 40), (90, 66, 26)]
+
+MOON_SPRITE = [
+    ".mmm.",
+    "mmm..",
+    "mm...",
+    "mmm..",
+    ".mmm.",
+]
+SKY_STARS = [(4, 2), (13, 6), (21, 1), (30, 4), (38, 9), (45, 2), (60, 8), (8, 11), (26, 12),
+             (50, 12), (34, 1), (57, 14)]
+# sleigh with Santa and his sack, facing right; 13 x 8
+SLEIGH_SPRITE = [
+    "....wRR......",
+    "kk...RR......",
+    "kkk..sw......",
+    "kkkRRwww.....",
+    "TTTTTTTTTT...",
+    "SSSSSSSSSS...",
+    ".SSSSSSSS....",
+    "rrrrrrrrrrrr.",
+]
+SLEIGH_COLORS = {"w": BEARD, "R": SANTA_RED, "s": SKIN, "k": SACK, "T": SLEIGH_TRIM,
+                 "S": SLEIGH, "r": SLEIGH_TRIM}
+# reindeer facing right, two gallop poses; 9 x 7, "n" = nose
+DEER_SPRITES = [
+    [
+        ".......a.",
+        "......a.a",
+        "......ddn",
+        "......dd.",
+        ".dddddddd",
+        "dddddddd.",
+        "d.D...D.d",
+    ],
+    [
+        ".......a.",
+        "......a.a",
+        "......ddn",
+        "......dd.",
+        ".dddddddd",
+        "dddddddd.",
+        ".D.d.dD..",
+    ],
+]
+
+
 def _hash(*v):
     """Small deterministic integer hash (no random module: same clip every run)."""
     h = 2166136261
@@ -253,7 +321,7 @@ def _hash(*v):
 class Scene:
     """Everything that stays fixed for one clip."""
 
-    def __init__(self, dogs, label, christmas):
+    def __init__(self, dogs, label, christmas, santa=True):
         self.dogs = dogs
         self.both = len(dogs) > 1
         self.label = label
@@ -277,12 +345,19 @@ class Scene:
             elif (x, y - 1) not in self.text:
                 self.text_shade[(x, y)] = 1
         self.sweep_period = (self.tw + H) + SHIMMER_GAP
+        # with the finale, christmas draws on a taller canvas (sky above the
+        # scene) and shows a 16-row window of it that tilts up at the end
+        self.santa = christmas and santa
+        self.sky = SKY if self.santa else 0
+        self.finale_start = None   # set by schedule()
         self.flakes = []
         n_far, n_near = (14, 4) if christmas else (0, 0)
+        if self.sky:
+            n_far, n_near = 26, 7
         for i in range(n_far + n_near):
             near = i >= n_far
             self.flakes.append({
-                "x": _hash(i, 1) % W, "y": _hash(i, 2) % 20,
+                "x": _hash(i, 1) % W, "y": _hash(i, 2) % (20 + self.sky),
                 "period": 2 if near else 3 + _hash(i, 3) % 2,  # frames per 1 px fall
                 "sway": _hash(i, 4) % 4, "near": near,
             })
@@ -298,6 +373,25 @@ class Scene:
         # dog reaches the text, so the reveal happens on a still scene
         return int(max(0, min(CAM_END, (self.lead_wx(t) + 8) * 0.75)))
 
+    def finale_frames(self):
+        """Frames of the tilt + Santa's flight (0 without the finale)."""
+        if not self.santa:
+            return 0
+        return len(TILT) - SANTA_LEAD + self._flight_frames()
+
+    def _flight_frames(self):
+        # Rudolph's nose at the left edge -> sleigh and dust gone at the right
+        return -(-(W + SANTA_WIDTH + 6) // SANTA_SPEED) + 1
+
+    def schedule(self, finale_start):
+        self.finale_start = finale_start
+
+    def tilt(self, t):
+        if not self.santa or self.finale_start is None or t < self.finale_start:
+            return 0
+        k = t - self.finale_start
+        return TILT[k] if k < len(TILT) else SKY
+
     def run_frames(self):
         """First t at which every dog is off-screen, + 1."""
         t = 0
@@ -309,8 +403,10 @@ class Scene:
 
     # ---- drawing
     def render(self, t):
-        g = [[BLACK] * W for _ in range(H)]
+        g = [[BLACK] * W for _ in range(H + self.sky)]
         cam = self.camera(t)
+        if self.sky:
+            self._night_sky(g, t)
         if self.christmas:
             self._flakes(g, t, cam, near=False)
             self._sprite(g, SNOWMAN_SPRITE, SNOWMAN_COLORS, SNOWMAN_WX - cam, 3)
@@ -320,12 +416,51 @@ class Scene:
         self._dogs(g, t, cam)
         if self.christmas:
             self._ground(g, cam)
+        if self.santa:
+            self._santa(g, t)
+        if self.christmas:
             self._flakes(g, t, cam, near=True)
-        return g
+        top = self.sky - self.tilt(t)
+        return [row[:] for row in g[top:top + H]]
 
     def _put(self, g, x, y, c):
-        if 0 <= x < W and 0 <= y < H:
+        """y in scene rows: 0..15 is the snowy scene, negative is the sky."""
+        y += self.sky
+        if 0 <= x < W and 0 <= y < len(g):
             g[y][x] = c
+
+    def _night_sky(self, g, t):
+        for i, (x, y) in enumerate(SKY_STARS):
+            if (_hash(i, t // 3) % 4) != 0:  # twinkle
+                self._put(g, x, y - SKY, SKY_STAR)
+        self._sprite(g, MOON_SPRITE, {"m": MOON}, 52, 2 - SKY)
+        self._put(g, 53, 3 - SKY, MOON_D)
+
+    def _santa(self, g, t):
+        if self.finale_start is None:
+            return
+        k = t - self.finale_start - len(TILT) + SANTA_LEAD
+        if k < 0:
+            return
+        x = -SANTA_WIDTH + k * SANTA_SPEED
+        bob = (0, 0, 1, 1)[(k // 2) % 4]
+        y = 5 - SKY + bob - min(2, k // 10)   # a gentle climb
+        # magic dust trailing behind the runners
+        for age in range(1, 9):
+            px = x - age * SANTA_SPEED + 1 + _hash(k, age) % 3
+            py = y + 7 + (age // 3) - (_hash(age, k) % 2)
+            self._put(g, px, py, DUST[min(len(DUST) - 1, age // 2)])
+        self._sprite(g, SLEIGH_SPRITE, SLEIGH_COLORS, x, y)
+        # two reindeer, Rudolph (blinking red nose) in front
+        dx = x + len(SLEIGH_SPRITE[0]) + 1
+        for i in range(2):
+            pose = DEER_SPRITES[(k + i) % 2]
+            nose = (NOSE_ON if (k // 2) % 2 == 0 else NOSE_OFF) if i == 1 else DEER_D
+            self._sprite(g, pose, {"a": ANTLER, "d": DEER, "D": DEER_D, "n": nose},
+                         dx + i * 11, y - 1 + (k + i) % 2)
+        for rx in range(x + 10, dx + 12):  # reins
+            if (rx - x) % 2 == 0:
+                self._put(g, rx, y + 4, REIN)
 
     def _sprite(self, g, rows, colors, sx, sy):
         for y, row in enumerate(rows):
@@ -351,17 +486,17 @@ class Scene:
     def _ground(self, g, cam):
         for x in range(W):
             wx = x + cam
-            g[15][x] = SNOW_GROUND_L if _hash(wx, 7) % 9 == 0 else SNOW_GROUND
+            self._put(g, x, 15, SNOW_GROUND_L if _hash(wx, 7) % 9 == 0 else SNOW_GROUND)
 
     def _flakes(self, g, t, cam, near):
         for f in self.flakes:
             if f["near"] != near:
                 continue
-            y = (f["y"] + t // f["period"]) % 20 - 2
+            y = (f["y"] + t // f["period"]) % (20 + self.sky) - 2 - self.sky
             sway = (0, 1, 1, 0, -1, -1)[(t // 2 + f["sway"]) % 6]
             depth = 2 if near else 3          # parallax: far flakes move less
             x = (f["x"] + sway - cam * 2 // depth) % W
-            if 0 <= y < 15:
+            if y < 15:
                 self._put(g, x, y, FLAKE_NEAR if near else FLAKE_FAR)
 
     def _text(self, g, t, cam):
@@ -385,7 +520,7 @@ class Scene:
             # sparkle: a few glints that pop for one frame
             if _hash(wx, y, t) % 997 < 3:
                 c = GOLD_W
-            g[y][x] = c
+            self._put(g, x, y, c)
 
     def _dogs(self, g, t, cam):
         lead = self.lead_wx(t)
@@ -530,6 +665,9 @@ def main():
     ap.add_argument("--scene", choices=["auto", "plain", "christmas"], default="auto",
                     help="christmas: snow, a snowman and a tree; auto: christmas "
                          "from 1 December to 6 January, else plain")
+    ap.add_argument("--santa", choices=["on", "off"], default="on",
+                    help="christmas scene only: end with the camera tilting up "
+                         "and Santa's sleigh flying across the sky")
     ap.add_argument("--png-mode", choices=["rgb", "indexed"], default="rgb",
                     help="PNG frame format; 'indexed' is smaller (fewer BLE "
                          "writes) but untested on panel firmware")
@@ -551,7 +689,7 @@ def main():
     label = text_label(args.minutes)
     christmas = args.scene == "christmas" or (args.scene == "auto" and is_christmas_time())
     try:
-        scene = Scene(dogs, label, christmas)
+        scene = Scene(dogs, label, christmas, santa=args.santa == "on")
     except ValueError as err:
         ap.error(str(err))
     if scene.tw > W:
@@ -566,11 +704,15 @@ def main():
     fades_in = FADE_IN if args.fade == "on" else []
     fades_out = FADE_OUT if args.fade == "on" else []
     n_run = scene.run_frames()
-    n_hold = max(1, args.frames - n_run - len(fades_out))
-    if not args.allow_truncate and n_run + n_hold + len(fades_out) > args.frames:
+    n_finale = scene.finale_frames()
+    # the time stays readable for at least ~3 s before anything else happens
+    min_hold = max(1, -(-3000 // args.delay))
+    n_hold = max(min_hold, args.frames - n_run - n_finale - len(fades_out))
+    total = n_run + n_hold + n_finale + len(fades_out)
+    if not args.allow_truncate and total > args.frames:
         print("note: %d frames are too few for this clip; using %d so it can finish"
-              % (args.frames, n_run + n_hold + len(fades_out)))
-    total = n_run + n_hold + len(fades_out)
+              % (args.frames, total))
+    scene.schedule(n_run + n_hold)
     if args.allow_truncate:
         total = min(total, args.frames)
 
@@ -579,8 +721,8 @@ def main():
         g = scene.render(t)
         if t < len(fades_in):
             g = apply_fade(g, fades_in[t])
-        elif t >= n_run + n_hold:
-            g = apply_fade(g, fades_out[t - n_run - n_hold])
+        elif t >= n_run + n_hold + n_finale:
+            g = apply_fade(g, fades_out[t - n_run - n_hold - n_finale])
         frames_rgb.append(g)
 
     # build palette from exact colors
@@ -624,8 +766,8 @@ def main():
         publish_frames(frames_rgb, args.png_dir, meta, args.png_mode == "indexed")
         print("wrote %d PNG frames to %s (%.2f fps)"
               % (len(frames_rgb), args.png_dir, meta["fps"]))
-    print("%d frames, %d colors, label=%r, run=%d hold=%d, %.1f s"
-          % (len(frames_rgb), len(palette), label, n_run, n_hold,
+    print("%d frames, %d colors, label=%r, run=%d hold=%d finale=%d, %.1f s"
+          % (len(frames_rgb), len(palette), label, n_run, n_hold, n_finale,
              len(frames_rgb) * args.delay / 1000.0))
 
 
